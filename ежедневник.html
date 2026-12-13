@@ -142,8 +142,22 @@
   [data-theme="dark"] .day.sel{box-shadow:0 6px 20px rgba(245,158,11,.28), inset 0 0 0 1px rgba(255,213,128,.4)}
   .day.sel.weekend{color:#fff}
   .dots{display:flex;gap:3px;position:absolute;bottom:7px}
-  .dot{width:5px;height:5px;border-radius:50%;background:var(--accent)}
-  .day.sel .dot{background:#fff}
+  .dot{width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 6px rgba(245,158,11,.55)}
+  .day.sel .dot{background:#fff;box-shadow:none}
+  .item.evt{animation:rowIn .22s ease-out}
+  @keyframes rowIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+  .ev-chk{flex:none;width:20px;height:20px;border-radius:50%;border:1.5px solid var(--accent);background:transparent;color:#fff;font-size:12px;line-height:1;cursor:pointer;padding:0;font-weight:700;font-family:inherit}
+  .ev-chk:hover{background:rgba(245,158,11,.15)}
+  .item.evt.done .ev-chk{background:var(--grad)}
+  .item.evt.done .t{text-decoration:line-through;opacity:.5}
+  .item.evt.dragging{opacity:.4}
+  .day.dragover{box-shadow:inset 0 0 0 2px var(--accent);background:rgba(245,158,11,.18)}
+  .mv-mode .day{outline:1.5px dashed rgba(245,158,11,.55);outline-offset:-3px}
+  .mv-mode .day:hover{background:rgba(245,158,11,.18)}
+  .day-sum{margin-top:8px;padding:9px 11px;border:1px solid var(--border);border-radius:12px;background:rgba(124,124,140,.07)}
+  .day-sum b{font-size:12.5px}
+  .sum-bar{height:6px;border-radius:3px;background:rgba(124,124,140,.25);margin-top:7px;overflow:hidden}
+  .sum-fill{height:100%;background:var(--grad);border-radius:3px;transition:width .4s ease}
   .flame{
     position:absolute;bottom:4px;left:0;right:0;text-align:center;font-size:12px;line-height:1;
     filter:drop-shadow(0 0 5px rgba(249,115,22,.75));
@@ -379,6 +393,9 @@
     font-size:12.5px;padding:8px 12px;border-radius:10px;cursor:pointer;font-family:inherit;
   }
   .ghost-btn:hover{border-color:var(--accent);color:var(--accent)}
+  .ghost-btn.alt-btn{font-size:11.5px;padding:5px 9px;border-radius:8px;opacity:.8}
+  .ghost-btn.alt-btn:hover{opacity:1}
+  .agent-actions button:disabled{opacity:.35;cursor:default}
   .agent-chips{display:flex;gap:6px;flex-wrap:wrap;padding:8px 12px 0}
   .chip{
     border:1.5px solid var(--border);background:var(--card);color:var(--text);font-size:12.5px;font-weight:600;
@@ -506,10 +523,11 @@
         <div class="card day-panel">
           <h3 id="dayTitle"></h3>
           <div class="list" id="eventList"></div>
+          <div class="edit-banner hidden" id="mvBanner"><span></span><button type="button" id="cancelMv">отмена ✕</button></div>
           <div class="edit-banner hidden" id="eventEditBanner"><span></span><button type="button" id="cancelEventEdit">отмена ✕</button></div>
           <form class="add-form" id="eventForm">
             <input type="time" id="eventTime">
-            <input type="text" id="eventTitle" placeholder="Новое дело… или «14:00 встреча»" autocomplete="off">
+            <input type="text" id="eventTitle" title="Можно сразу с временем: «14:00 встреча»" placeholder="Новое дело…" autocomplete="off">
             <div class="rep-wrap">
               <button type="button" class="rep-btn" id="repeatBtn" title="Повтор напоминания">
                 <span id="repIcon">📌</span><span id="repeatLabel">Разово</span>
@@ -668,12 +686,20 @@ function cap(s){ return s.charAt(0).toUpperCase()+s.slice(1); }
 function fmtLong(s){ return cap(parseISO(s).toLocaleDateString('ru-RU',{weekday:'long',day:'numeric',month:'long'})); }
 
 var today = new Date();
-var DB = { events:{}, tasks:{}, notes:[], plans:[], theme:'light' };
+var DB = { events:{}, tasks:{}, notes:[], plans:[], doneMap:{}, theme:'dark' };
 
 function sanitizeDB(d){
-  var out = { events:{}, tasks:{}, notes:[], plans:[], theme:'light' };
+  var out = { events:{}, tasks:{}, notes:[], plans:[], doneMap:{}, theme:'dark' };
   if(!d || typeof d!=='object' || Array.isArray(d)) return out;
   if(d.theme==='light' || d.theme==='dark') out.theme = d.theme;
+  if(d.doneMap && typeof d.doneMap==='object' && !Array.isArray(d.doneMap)){
+    for(var dmK in d.doneMap){
+      if(d.doneMap[dmK] && typeof d.doneMap[dmK]==='object' && !Array.isArray(d.doneMap[dmK])){
+        out.doneMap[dmK] = {};
+        for(var dmE in d.doneMap[dmK]){ if(d.doneMap[dmK][dmE]) out.doneMap[dmK][dmE]=1; }
+      }
+    }
+  }
   var i;
   if(d.events && typeof d.events==='object' && !Array.isArray(d.events)){
     for(var k in d.events){
@@ -713,6 +739,13 @@ function load(){
   if(!DB.tasks || typeof DB.tasks!=='object' || Array.isArray(DB.tasks)) DB.tasks = {};
   if(!Array.isArray(DB.notes)) DB.notes = [];
   if(!Array.isArray(DB.plans)) DB.plans = [];
+  if(!DB.doneMap || typeof DB.doneMap!=='object' || Array.isArray(DB.doneMap)) DB.doneMap = {};
+  try{
+    if(!localStorage.getItem('ezh-theme-v2')){
+      DB.theme = 'dark';
+      localStorage.setItem('ezh-theme-v2','1');
+    }
+  }catch(e){}
   var hadTasks = false;
   for(var tk in DB.tasks){ if((DB.tasks[tk]||[]).length){ hadTasks = true; break; } }
   if(hadTasks){ DB.tasks = {}; try{ localStorage.setItem(KEY, JSON.stringify(DB)); }catch(e){} }
@@ -724,6 +757,19 @@ function load(){
       ib.addEventListener('click', function h(){ ib.classList.remove('pulse-once'); ib.removeEventListener('click', h); });
     }
   }, 700);
+  setTimeout(function(){
+    try{
+      var hasData = (DB.plans && DB.plans.length) || (DB.notes && DB.notes.length);
+      if(!hasData){
+        for(var bk in DB.events){ if((DB.events[bk]||[]).length){ hasData = true; break; } }
+      }
+      if(!hasData) return;
+      var last = Number(localStorage.getItem('ezh-backup-last')||0);
+      if(Date.now() - last < 7*24*3600*1000) return;
+      localStorage.setItem('ezh-backup-last', String(Date.now()));
+      toast('💾 Прошла неделя — скачай копию данных: ⚙️ → Экспорт в файл');
+    }catch(e){}
+  }, 2600);
 }
 function save(){
   try{ localStorage.setItem(KEY, JSON.stringify(DB)); }catch(e){}
@@ -866,7 +912,25 @@ function renderCalendar(){
         }
         cell.appendChild(dots);
       }
+      cell.ondragover = function(e){
+        if(!dragEv) return;
+        e.preventDefault();
+        cell.classList.add('dragover');
+        try{ e.dataTransfer.dropEffect='copy'; }catch(err){}
+      };
+      cell.ondragleave = function(){ cell.classList.remove('dragover'); };
+      cell.ondrop = function(e){
+        e.preventDefault();
+        cell.classList.remove('dragover');
+        if(dragEv && dragEv.from !== diso) copyEventToDate(dragEv.from, dragEv.id, diso);
+        dragEv = null;
+      };
       cell.onclick = function(){
+        if(mvEv){
+          if(diso !== mvFrom) copyEventToDate(mvFrom, mvEv.id, diso);
+          exitMoveMode();
+          return;
+        }
         state.sel = diso;
         renderCalendar(); renderDayPanel();
       };
@@ -975,9 +1039,59 @@ function deleteEventById(evId){
   renderCalendar(); renderDayPanel();
   toast('Дело удалено', function(){ undoSnap(backup); });
 }
+var dragEv = null, mvEv = null, mvFrom = null;
+function fmtDayShort(s){
+  try{ return parseISO(s).toLocaleDateString('ru-RU',{day:'numeric',month:'short'}); }catch(e){ return s; }
+}
+function toggleEvDone(dateKey, evId){
+  var m = DB.doneMap[dateKey] = DB.doneMap[dateKey]||{};
+  if(m[evId]) delete m[evId]; else m[evId] = 1;
+  save(); renderDayPanel();
+}
+function copyEventToDate(fromDate, evId, toDate){
+  if(fromDate===toDate) return;
+  var arr = DB.events[fromDate]; if(!arr) return;
+  var ev = null;
+  for(var i=0;i<arr.length;i++){ if(arr[i].id===evId){ ev=arr[i]; break; } }
+  if(!ev) return;
+  if(ev.repeat && ev.repeat.type!=='once'){
+    toast('🔁 Повторяющееся дело уже появляется по расписанию — копию не создаю');
+    return;
+  }
+  // Копия — самостоятельное дело: выполненность исходного дня не переносится.
+  var copy = Object.assign({}, ev, {id:uid(), repeat:{type:'once',days:[]}});
+  (DB.events[toDate] = DB.events[toDate]||[]).push(copy);
+  save(); renderCalendar(); renderDayPanel();
+  toast('📅 Скопировано на '+fmtDayShort(toDate), function(){
+    var target = DB.events[toDate]||[];
+    DB.events[toDate] = target.filter(function(x){ return x.id!==copy.id; });
+    if(!DB.events[toDate].length) delete DB.events[toDate];
+    if(DB.doneMap[toDate]) delete DB.doneMap[toDate][copy.id];
+    save(); renderCalendar(); renderDayPanel();
+  });
+}
+function enterMoveMode(ev){
+  mvEv = ev; mvFrom = state.sel;
+  document.body.classList.add('mv-mode');
+  var b = $('#mvBanner');
+  b.querySelector('span').textContent = '📅 Куда скопировать «'+(ev.title.length>34 ? ev.title.slice(0,34)+'…' : ev.title)+'»? Исходное дело останется на месте';
+  b.classList.remove('hidden');
+}
+function exitMoveMode(){
+  mvEv = null; mvFrom = null;
+  document.body.classList.remove('mv-mode');
+  $('#mvBanner').classList.add('hidden');
+}
 function buildEventItem(ev, onEdit){
   var item = document.createElement('div');
   item.className = 'item evt';
+  var isDone = !!(DB.doneMap[state.sel] && DB.doneMap[state.sel][ev.id]);
+  if(isDone) item.classList.add('done');
+  var chk = document.createElement('button');
+  chk.type = 'button'; chk.className = 'ev-chk'; chk.textContent = isDone ? '✓' : '';
+  chk.title = 'Отметить выполненным';
+  chk.setAttribute('aria-label','Отметить выполненным');
+  chk.onclick = function(){ toggleEvDone(state.sel, ev.id); };
   var chip = document.createElement('span');
   chip.className = 'time-chip';
   chip.textContent = ev.time || '--:--';
@@ -991,15 +1105,29 @@ function buildEventItem(ev, onEdit){
   del.className = 'del'; del.textContent = '✕'; del.setAttribute('aria-label','Удалить');
   del.title = (ev.repeat && ev.repeat.type!=='once') ? 'Удалить вместе с повторами' : 'Удалить';
   del.onclick = function(){ deleteEventById(ev.id); };
-  item.appendChild(chip);
+  item.appendChild(chk); item.appendChild(chip);
   if(ev.repeat && ev.repeat.type!=='once'){
     var ic = document.createElement('span');
     ic.className = 'rep-ic';
     ic.textContent = '🔁';
     ic.title = fmtRepeat(ev.repeat);
     item.appendChild(ic);
+  } else {
+    var mv = document.createElement('button');
+    mv.className = 'del'; mv.textContent = '📅';
+    mv.title = 'Скопировать на другой день (исходное дело останется)';
+    mv.setAttribute('aria-label','Скопировать на другой день');
+    mv.onclick = function(){ exitMoveMode(); enterMoveMode(ev); };
+    item.appendChild(mv);
   }
   item.appendChild(t); item.appendChild(editBtn); item.appendChild(del);
+  item.draggable = true;
+  item.ondragstart = function(e){
+    dragEv = { id:ev.id, from:state.sel };
+    try{ e.dataTransfer.setData('text/plain','deylik-copy'); e.dataTransfer.effectAllowed='copy'; }catch(err){}
+    item.classList.add('dragging');
+  };
+  item.ondragend = function(){ dragEv = null; item.classList.remove('dragging'); };
   return item;
 }
 
@@ -1009,11 +1137,39 @@ function renderDayPanel(){
   list.innerHTML = '';
   var evs = eventsForDate(state.sel).slice().sort(function(a,b){ return (a.time||'99:99').localeCompare(b.time||'99:99'); });
   if(!evs.length){
-    list.innerHTML = '<div class="empty">Дел пока нет 🍃<br>Добавьте справа ↓</div>';
+    var emp = document.createElement('div');
+    emp.className = 'empty';
+    emp.appendChild(document.createTextNode('🌤 Дел нет — и это тоже план.'));
+    emp.appendChild(document.createElement('br'));
+    var aiB = document.createElement('button');
+    aiB.type = 'button'; aiB.className = 'ghost-btn';
+    aiB.textContent = '🤖 Спланировать день с ИИ';
+    aiB.onclick = function(){ agentOpen(null); };
+    emp.appendChild(aiB);
+    list.appendChild(emp);
+    return;
   }
   evs.forEach(function(ev){
     list.appendChild(buildEventItem(ev, function(e){ setEventEditMode(true, e); }));
   });
+  var mDone = DB.doneMap[state.sel]||{};
+  var done = 0;
+  evs.forEach(function(ev){ if(mDone[ev.id]) done++; });
+  var sum = document.createElement('div');
+  sum.className = 'day-sum';
+  var sb = document.createElement('b');
+  sb.textContent = done===evs.length
+    ? '✅ Все выполнены ('+done+' из '+evs.length+') — день закрыт! 🎉'
+    : '✅ Выполнено '+done+' из '+evs.length;
+  sum.appendChild(sb);
+  var bar = document.createElement('div');
+  bar.className = 'sum-bar';
+  var fill = document.createElement('div');
+  fill.className = 'sum-fill';
+  fill.style.width = Math.round(done/evs.length*100)+'%';
+  bar.appendChild(fill);
+  sum.appendChild(bar);
+  list.appendChild(sum);
 }
 
 function setEventEditMode(on, ev){
@@ -1040,6 +1196,7 @@ function setEventEditMode(on, ev){
   }
 }
 $('#cancelEventEdit').onclick = function(){ setEventEditMode(false); };
+$('#cancelMv').onclick = function(){ exitMoveMode(); };
 
 $('#eventForm').onsubmit = function(e){
   e.preventDefault();
@@ -1541,6 +1698,7 @@ $('#aiTest').onclick = function(){
   });
 };
 $('#aiExport').onclick = function(){
+  try{ localStorage.setItem('ezh-backup-last', String(Date.now())); }catch(e){}
   var blob = new Blob([JSON.stringify(DB,null,1)], {type:'application/json'});
   var a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -1729,6 +1887,8 @@ function agentOpen(targetPlanId){
   agent.deadline = 'week';
   agent.aiSteps = null;
   agent.aiDir = '';
+  agent.variantConfirm = false;
+  agent.lastAct = null;
   $('#agentOverlay').classList.remove('hidden');
   $('#agentChat').innerHTML = '';
   $('#agentChips').innerHTML = '';
@@ -1857,6 +2017,18 @@ function sendAgent(forced){
       agentSay('Принято, берём это направление!');
     }
     iaThinkingBuild();
+    return;
+  }
+  if(agent.stage==='variant-confirm'){
+    agent.stage = 'plan';
+    if(/нет|остав|отмена|не надо/i.test(text)){
+      agentSay('Ок, оставляю текущий вариант 👍');
+    } else if(/да|передел|давай|друг/i.test(text)){
+      agent.variant++;
+      agentThinking(function(){ agentPropose(); }, 700);
+    } else {
+      agentSay('Ок, оставляю текущий вариант 👍');
+    }
     return;
   }
     if(agent.stage==='plan'){
@@ -2018,6 +2190,11 @@ function genDrafts(){
   agent.tips.push(AGENT_UNIVERSAL_TIPS[(agent.variant + 3) % AGENT_UNIVERSAL_TIPS.length]);
 }
 function agentPropose(){
+  if(agent.lastAct && agent.lastAct.querySelectorAll){
+    var oldBtns = agent.lastAct.querySelectorAll('button');
+    for(var iO=0;iO<oldBtns.length;iO++) oldBtns[iO].disabled = true;
+  }
+  agent.variantConfirm = false;
   genDrafts();
   var m = document.createElement('div');
   m.className='msg agent';
@@ -2086,16 +2263,25 @@ function agentPropose(){
   b1.onclick = function(){ agentApply(false); };
   var b2 = document.createElement('button'); b2.type='button'; b2.className='btn'; b2.textContent='📅 План + в календарь';
   b2.onclick = function(){ agentApply(true); };
-  var b3 = document.createElement('button'); b3.type='button'; b3.className='ghost-btn'; b3.textContent='🔄 Другой вариант';
-  b3.onclick = function(){ agent.variant++; agentThinking(function(){ agentPropose(); }, 700); };
+  var b3 = document.createElement('button'); b3.type='button'; b3.className='ghost-btn alt-btn'; b3.textContent='🔄 Другой вариант';
+  b3.title = 'План будет полностью переделан: текущие шаги заменятся новыми';
+  b3.onclick = function(){ askVariantConfirm(); };
   act.appendChild(b1); act.appendChild(b2); act.appendChild(b3);
   var hint = document.createElement('div');
   hint.textContent = '«📅 План + в календарь» — шаги станут делами по дням и времени';
   hint.style.cssText = 'font-size:11.5px;opacity:.55;margin-top:6px';
   act.appendChild(hint);
   m.appendChild(act);
+  agent.lastAct = act;
 
   $('#agentChat').appendChild(m); scrollChat();
+}
+function askVariantConfirm(){
+  if(agent.variantConfirm) return;
+  agent.variantConfirm = true;
+  agent.stage = 'variant-confirm';
+  agentSay('⚠️ Текущий вариант будет полностью переделан — выбранные шаги и галочки сбросятся. Точно делаем другой?');
+  agentChips(['🔄 Да, переделать','✋ Нет, оставить']);
 }
 function agentApply(spread){
   var chosen = agent.drafts.filter(function(d){ return d.include; });
@@ -2128,6 +2314,10 @@ function agentApply(spread){
   });
   save();
   renderPlans(); renderCalendar(); renderDayPanel();
+  if(agent.lastAct && agent.lastAct.querySelectorAll){
+    var apBtns = agent.lastAct.querySelectorAll('button');
+    for(var iA=0;iA<apBtns.length;iA++) apBtns[iA].disabled = true;
+  }
   var where = agent.targetPlanId ? 'в план «'+plan.title+'»' : 'в новый план «'+plan.title+'»';
   agent.targetPlanId = plan.id;
   agentSay('Готово! '+chosen.length+' шагов ('+fmtMins(sum)+' практики) добавлено '+where
@@ -2174,7 +2364,7 @@ function iaPickTime(text){
 
 $('#interviewBtn').onclick = function(){
   agent.mode = 'interview';
-  agent.ia = {}; agent.aiIa = null; agent.iaAiTried = false;
+  agent.ia = {}; agent.aiIa = null; agent.iaAiTried = false; agent.iaPhase = ''; agent.iaTurns = 0; agent.iaLog = []; agent.iaCur = ''; agent.iaCurQ = ''; agent.iaFixed = 0; agent.iaAiDone = false; agent.iaAiRetry = false;
   agent.iaIdx = 0;
   agent.stage = 'ia';
   agent.variant = 0; agent.drafts = []; agent.targetPlanId = null;
@@ -2187,13 +2377,100 @@ $('#interviewBtn').onclick = function(){
 };
 function iaAsk(){
   var q = IA_QS[agent.iaIdx];
+  agent.iaCur = q.key; agent.iaCurQ = q.q;
   agentSay(q.q);
   agentChips(q.chips||[]);
   $('#agentInput').focus();
 }
+function iaQByKey(key){
+  for(var i=0;i<IA_QS.length;i++){ if(IA_QS[i].key===key) return IA_QS[i]; }
+  return null;
+}
+function iaNextParse(raw){
+  var s = String(raw).replace(/```json|```/gi,'').trim();
+  var i = s.indexOf('{'), j = s.lastIndexOf('}');
+  if(i<0 || j<=i) return null;
+  var o; try{ o = JSON.parse(s.slice(i,j+1)); }catch(e){ return null; }
+  if(!o) return null;
+  return {
+    question: String(o.question||'').slice(0,200),
+    chips: Array.isArray(o.chips) ? o.chips.map(function(x){ return String(x).slice(0,40); }).filter(Boolean).slice(0,4) : [],
+    done: !!o.done
+  };
+}
+function iaAskFixed(){
+  var keys = ['focus','time','ready'];
+  if(agent.iaFixed === undefined) agent.iaFixed = 0;
+  var q = iaQByKey(keys[agent.iaFixed]);
+  agent.iaCur = q.key; agent.iaCurQ = q.q;
+  agentSay(q.q);
+  agentChips(q.chips||[]);
+  $('#agentInput').focus();
+}
+function iaAiNextReq(){
+  var log = agent.iaLog.map(function(l){ return 'В: '+l.q+'\nО: '+l.a; }).join('\n');
+  var need = [];
+  if(!agent.ia.joy) need.push('что человека радует и даёт силы');
+  if(!agent.ia.stress) need.push('что напрягает и тянет вниз');
+  if(!agent.ia.vision) need.push('каким он видит себя через год (прайм-версия)');
+  if(!agent.ia.tried) need.push('что уже пробовал менять и почему не вышло');
+  var p = 'Ты — тёплый, но прямой личный коуч. Идёт живое интервью: цель — по-настоящему понять человека, чтобы потом собрать ему план недели.\n\n'+
+    'Диалог:\n'+log+'\n\n'+
+    (need.length ? 'Ещё не раскрыто: '+need.join('; ')+'.\n' : '') +
+    'Задай ОДИН следующий вопрос: короткий (до 20 слов), на «ты», живой. Зацепись за конкретику последнего ответа: попроси деталь, пример, цифру — копай вглубь, а не вширь. Не спрашивай абстракций, не повторяй уже спрошенное, только один вопрос.\n'+
+    'Если картина уже ясна (день, боль, радость и цель человека понятны) — верни done=true без вопроса.\n'+
+    'Ответь СТРОГО JSON без markdown: {"question":"...","chips":["вариант1","вариант2"],"done":false}';
+  aiChat(p, function(ok, out){
+    var r = ok ? iaNextParse(out) : null;
+    if(!r || (!r.question && !r.done)){
+      agent.iaPhase = 'fixed'; agent.iaFixed = 0;
+      iaAskFixed();
+      return;
+    }
+    if(r.done){
+      agent.iaPhase = 'fixed'; agent.iaFixed = 0;
+      agentThinking(iaAskFixed, 550);
+      return;
+    }
+    agent.iaCur = '';
+    agent.iaCurQ = r.question;
+    agent.iaTurns++;
+    agentSay(r.question);
+    agentChips(r.chips);
+    $('#agentInput').focus();
+  });
+}
+function iaFlowAfterAnswer(){
+  if(!agent.iaPhase){ agent.iaPhase = 'ai'; agent.iaTurns = 0; }
+  if(agent.iaPhase === 'ai'){
+    if(agent.iaTurns >= 4){
+      agent.iaPhase = 'fixed'; agent.iaFixed = 0;
+      agentThinking(iaAskFixed, 550);
+      return;
+    }
+    agentThinking(function(){ iaAiNextReq(); }, 400);
+    return;
+  }
+  if(agent.iaPhase === 'fixed'){
+    agent.iaFixed++;
+    if(agent.iaFixed < 3){
+      agentThinking(iaAskFixed, 550);
+      return;
+    }
+    agent.stage = 'ia-done';
+    agentThinking(iaFinish, 1100);
+  }
+}
 function iaNext(text){
-  var q = IA_QS[agent.iaIdx];
-  agent.ia[q.key] = /пропуст/i.test(text) ? '' : text;
+  var t = String(text).trim();
+  var q = iaQByKey(agent.iaCur);
+  if(q){ agent.ia[q.key] = /пропуст/i.test(t) ? '' : t; }
+  if(!agent.iaLog) agent.iaLog = [];
+  agent.iaLog.push({ q: agent.iaCurQ || (q && q.q) || '', a: t });
+  if(aiReady()){
+    iaFlowAfterAnswer();
+    return;
+  }
   agent.iaIdx++;
   if(agent.iaIdx < IA_QS.length){
     agentThinking(iaAsk, 550);
@@ -2284,6 +2561,12 @@ function iaAiCompose(){
     'Что уже пробовал менять: '+(a.tried||'—')+'. '+
     'Сколько есть времени в день: '+(a.time||'—')+'. '+
     'Сколько готов заняться сегодня: '+(a.ready||'—')+'.';
+  if(agent.iaLog && agent.iaLog.length){
+    var fixedQs = {}; IA_QS.forEach(function(z){ fixedQs[z.q] = 1; });
+    var extra = agent.iaLog.filter(function(l){ return !fixedQs[l.q]; })
+      .map(function(l){ return 'В: '+l.q+'\nО: '+l.a; }).join('\n');
+    if(extra) q += '\nЖивой диалог с коучем (опирайся на эти детали):\n'+extra;
+  }
   var prompt = 'Ты — персональный коуч-планировщик. Собери человеку план на неделю по первому направлению из его ответов. '+q+'\n'+
    'Правила:\n'+
    '1) sphere — направление в 1–3 слова из его ответов;\n'+
@@ -2298,6 +2581,12 @@ function iaAiCompose(){
     if(ok){
       var p = parseIaAi(out);
       if(p){ agent.aiIa = p; iaBuild(null); return; }
+    }
+    if(!agent.iaAiRetry){
+      agent.iaAiRetry = true;
+      agentSay('⚠️ ИИ не ответил — пробую ещё раз…');
+      agentThinking(function(){ iaAiCompose(); }, 700);
+      return;
     }
     agentSay('⚠️ ИИ не ответил — собираю по встроенной методике.');
     agentThinking(function(){ iaBuild(agent.iaTpl||null); }, 700);
@@ -2322,7 +2611,7 @@ function iaBuild(tpl){
     sphere = ai.sphere;
   } else if(tpl){
     steps = tpl.b.map(function(s){ return { text:s[0], prio:s[1], mins:s[2] }; });
-    sphere = iaLabel(hay2) || iaLabel(focus) || 'выбранная сфера';
+    sphere = focus ? focus.slice(0,40) : '';
   } else {
     var kind = /науч|выуч|осво|играть|стать|уме/i.test(hay2) ? 'skill' : 'project';
     steps = AGENT_GENERIC[kind].b.map(function(s){ return { text:s[0], prio:s[1], mins:s[2] }; });
@@ -2337,20 +2626,36 @@ function iaBuild(tpl){
 
   var plan = {
     id: uid(), title:'🚀 Путь к прайм-версии', done:false, type:'week',
-    key: periodKey('week', iso(today)), subs:[]
+    key: periodKey('week', iso(today)), subs:[], evIds:[]
   };
   picked.forEach(function(s){ plan.subs.push({ id:uid(), title:s.text+' ('+s.mins+' мин)', done:false }); });
+  var oldIdx = -1;
+  for(var iR=0;iR<DB.plans.length;iR++){
+    if(!DB.plans[iR].done && DB.plans[iR].title===plan.title){ oldIdx = iR; break; }
+  }
+  var oldPlan = oldIdx>=0 ? DB.plans[oldIdx] : null;
+  if(oldPlan){
+    if(oldPlan.evIds && oldPlan.evIds.length){
+      for(var dR in DB.events){
+        DB.events[dR] = DB.events[dR].filter(function(e){ return oldPlan.evIds.indexOf(e.id)<0; });
+        if(!DB.events[dR].length) delete DB.events[dR];
+      }
+    }
+    DB.plans.splice(oldIdx,1);
+  }
   var iaDi = 0, iaLoad = 0;
   picked.forEach(function(s){
     if(iaLoad + s.mins > cap && iaDi < 6){ iaDi++; iaLoad = 0; }
     var dt = iso(new Date(today.getFullYear(), today.getMonth(), today.getDate()+iaDi));
-    (DB.events[dt] = DB.events[dt]||[]).push({ id:uid(), time:'', title:s.text, repeat:{type:'once',days:[]} });
+    var ev = { id:uid(), time:'', title:s.text, repeat:{type:'once',days:[]} };
+    (DB.events[dt] = DB.events[dt]||[]).push(ev);
+    plan.evIds.push(ev.id);
     iaLoad += s.mins;
   });
+  var evToday = { id:uid(), time:'', title:'⚡ Сегодня: '+actionText, repeat:{type:'once',days:[]} };
+  (DB.events[iso(today)] = DB.events[iso(today)]||[]).unshift(evToday);
+  plan.evIds.push(evToday.id);
   DB.plans.unshift(plan);
-  (DB.events[iso(today)] = DB.events[iso(today)]||[]).unshift({
-    id: uid(), time:'', title:'⚡ Сегодня: '+actionText, repeat:{type:'once',days:[]}
-  });
   save();
   renderPlans(); renderCalendar(); renderDayPanel();
 
@@ -2388,7 +2693,7 @@ function iaBuild(tpl){
   p3.style.cssText = 'margin-top:8px;color:var(--accent);font-weight:700';
   m.appendChild(p3);
   var p4 = document.createElement('div');
-  p4.textContent = '📅 И подготовил план «🚀 Путь к прайм-версии» на неделю — '+picked.length+' шагов (влезают в твой лимит '+cap+' мин/день). Глянь вкладку «Планы».';
+  p4.textContent = '📅 И '+(oldPlan?'обновил':'подготовил')+' план «🚀 Путь к прайм-версии» на неделю — '+picked.length+' шагов (влезают в твой лимит '+cap+' мин/день). Глянь вкладку «Планы».';
   p4.style.cssText = 'margin-top:6px';
   m.appendChild(p4);
   var tipsBox = document.createElement('div');
@@ -2487,5 +2792,5 @@ renderDayPanel();
 renderPlans();
 renderNotes();
 </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a5110aa7b8fe0e3c',t:'MTc5MzA5NzE5Ng=='};var a=document.createElement('script');a.src='/cdn-cgi/challenge-platform/scripts/jsd/main.js';document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+</body>
 </html>
